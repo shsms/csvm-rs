@@ -7,10 +7,11 @@ git history; this file is the "what next / what was decided" scratchpad.
 * Open items
 
 ** TODO Feature ideas
-- String and date functions in =add= (deferred from the original =add= design,
-  below): =split(s, sep, i)=, regex =match(s, re)= (first capture) and =sub=,
-  and =epoch(ts)= exposing =src/datetime.rs= so a timestamp column becomes a
-  numeric x for charts or plain arithmetic.
+- String functions in =add= (deferred from the original =add= design, below):
+  =split(s, sep, i)=, regex =match(s, re)= (first capture) and =sub=.
+- Date helpers beyond =epoch()=: epoch seconds back to date text, and calendar
+  fields of a timestamp in its own zone (day of month, weekday, hour); UTC
+  weekday and hour already follow from =epoch()= arithmetic.
 - JSON-lines output (the Sink half of the pluggable-formats roadmap); parquet
   write is listed under the parquet follow-ups.
 - A first tagged release: the tool is well past =0.1.0= in practice.
@@ -278,8 +279,8 @@ keeping output =-n=-independent; a pure =add= still shards. =prev(col)= on the
 first row reads the current cell, so =amount - prev(amount)= is 0 there; a
 comparison that reads =prev()= is false on the first row.
 
-Still deferred (follow-ups): =split=, regex =match=, and date functions; grouped
-=prev=/delta (=… by g=) once group-by lands.
+Still deferred (follow-ups): =split=, regex =match=, and date functions other
+than =epoch()=; grouped =prev=/delta (=… by g=) once group-by lands.
 
 ** DONE unified comparison operands + math functions
 Comparison operands (=Cmp= in =plan.rs=) are now full =ValExpr=s, so arithmetic
@@ -493,8 +494,6 @@ below the chart rather than coercing to 0. Settle this before the binning code.
    not feature-gated). PNG (needs a raster dep) is still the feature-gated part.
 
 ** Follow-ups — open (deferred)
-- =add= =epoch()= / date function — folded into the "string and date functions"
-  feature idea under Open items.
 - Time-axis labels honour the source offset (currently formatted as UTC).
 - Real images in the terminal: draw a chart as pixels through the kitty
   graphics protocol or sixel, where the terminal has one, instead of block

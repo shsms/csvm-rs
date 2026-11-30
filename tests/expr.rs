@@ -642,3 +642,30 @@ fn str_keeps_text_and_formats_numbers() {
     );
     assert_eq!(run_checked("add k = str(3.50)", input), "n,k\n2.50,3.5\n");
 }
+
+#[test]
+fn epoch_reads_timestamps_and_rejects_other_text() {
+    let input = "t\n2026-10-20 00:01:00+00:00\n2026-10-20T02:01:30+02:00\n1970-01-02\n";
+    // A column, prev(), a literal and a compound argument.
+    let script = "add s = epoch(t) | add d = epoch(t) - epoch(prev(t)) \
+                  | add k = epoch('1970-01-02') | add c = epoch(trim(t)) == s | cols s,d,k,c";
+    assert_eq!(
+        run_checked(script, input),
+        "s,d,k,c\n1792454460,0,86400,t\n1792454490,30,86400,t\n86400,-1792368090,86400,t\n"
+    );
+    // Typed numeric: text would sort "1792454400" first.
+    assert_eq!(
+        run_checked(
+            "add s = epoch(t) | sort s | cols s",
+            "t\n2026-10-20\n1970-01-02\n"
+        ),
+        "s\n86400\n1792454400\n"
+    );
+    for cell in ["soon", "", "2026-02-31"] {
+        let e = run("add s = epoch(t)", &format!("t,x\n{cell},1\n"), 1).unwrap_err();
+        assert!(
+            e.contains(&format!("epoch() got '{cell}', not a date or time")),
+            "{e}"
+        );
+    }
+}

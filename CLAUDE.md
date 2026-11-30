@@ -295,10 +295,13 @@ cols a,b,c | select amount > 1000 && flag == 't' | sort amount=nr id
   blank, so `num()` gives 0). `EXPR` is a *value* expression
   (`ValExpr` in `plan.rs`): arithmetic (`+ - * / %`), `++` concat, the function
   set (`round/floor/ceil/abs/int/sqrt/pow/exp/log/log10/log2/sign/min/max/len/
-  upper/lower/trim/coalesce/num/str` — the math functions follow IEEE at
-  domain edges, `sqrt(-1)` = NaN, no abort; div/mod-by-zero still aborts;
+  upper/lower/trim/coalesce/num/str/epoch` — the math functions follow IEEE
+  at domain edges, `sqrt(-1)` = NaN, no abort; div/mod-by-zero still aborts;
   `num(x)` casts to a number and aborts on a non-number, `str(x)` casts to
-  text, and each types its result so `add c = num(c)` pins column `c`), a
+  text, and each types its result so `add c = num(c)` pins column `c`;
+  `epoch(x)` reads a date, or a date and time, as seconds since 1970-01-01
+  UTC through `datetime::parse_epoch`, the chart axes' parser, and aborts on
+  any text that parser refuses, an empty cell included), a
   `?:` ternary
   (reusing `BoolExpr` for the test), constants, and `prev(col)`/`rownum()`. It reuses the `select` tokenizer
   (`lex_expr`, extended with arithmetic operators + context-sensitive sign) and a

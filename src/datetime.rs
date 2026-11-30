@@ -2,7 +2,7 @@
 //! `yyyy-mm-dd[[ T]HH:MM[:SS[.fff]][Z|±HH:MM]]` strings to epoch seconds (UTC)
 //! and formats epoch seconds back to `yyyy-mm-dd HH:MM:SS`. Used so `graph
 //! scatter`/`line`/`heatmap` can plot a string timestamp column on a true time
-//! axis instead of by row order.
+//! axis instead of by row order, and by the `epoch()` expression function.
 
 /// Days from the civil date to 1970-01-01 (Howard Hinnant's algorithm; proleptic
 /// Gregorian, no leap seconds). `m` is 1..=12.
@@ -49,11 +49,11 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// Parse a timestamp to epoch seconds (UTC), or `None` if `s` isn't a
-/// recognizable date/time; then a scatter, line or heatmap chart whose x column
-/// has such a cell and no numbers plots that column by row order. Accepts
-/// `yyyy-mm-dd`, optionally followed by `T`/space and `HH:MM[:SS[.fff]]`, and
-/// after the time optionally `Z` or `±HH:MM`/`±HHMM`/`±HH`. A date or time with
-/// no zone is UTC.
+/// recognizable date/time; then `epoch()` aborts, and a scatter, line or
+/// heatmap chart whose x column has such a cell and no numbers plots that
+/// column by row order. Accepts `yyyy-mm-dd`, optionally followed by `T`/space
+/// and `HH:MM[:SS[.fff]]`, and after the time optionally `Z` or
+/// `±HH:MM`/`±HHMM`/`±HH`. A date or time with no zone is UTC.
 ///
 /// Each field is digits with no sign: the year 4 to 6 of them, so a
 /// dash-separated category (`a-b-c`) isn't mistaken for a date; the month, day,

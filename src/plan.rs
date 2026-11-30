@@ -247,7 +247,8 @@ impl ArithOp {
 }
 
 /// A built-in function callable from a value expression. The starter set; string
-/// extraction (`split`/regex) and date helpers are deferred (see `todo.org`).
+/// extraction (`split`/regex) and further date helpers are deferred (see
+/// `todo.org`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Func {
     Round,
@@ -273,6 +274,11 @@ pub enum Func {
     Num,
     /// Cast to text (a number formats as on output); types the result text.
     Str,
+    /// A `yyyy-mm-dd` date, optionally with a time and then a zone, as seconds
+    /// since 1970-01-01 UTC, fractions kept; a date or time with no zone is
+    /// UTC. Any other text, empty included, aborts (see
+    /// [`crate::datetime::parse_epoch`]).
+    Epoch,
 }
 
 impl Func {
@@ -300,6 +306,7 @@ impl Func {
             Func::Coalesce => "coalesce",
             Func::Num => "num",
             Func::Str => "str",
+            Func::Epoch => "epoch",
         }
     }
 
@@ -327,6 +334,7 @@ impl Func {
             "coalesce" => Func::Coalesce,
             "num" => Func::Num,
             "str" => Func::Str,
+            "epoch" => Func::Epoch,
             _ => return None,
         })
     }
@@ -334,7 +342,7 @@ impl Func {
     /// Every function name, for the "did you mean …?" hint on a typo.
     pub const NAMES: &'static [&'static str] = &[
         "round", "floor", "ceil", "abs", "int", "sqrt", "pow", "exp", "log", "log10", "log2",
-        "sign", "min", "max", "len", "upper", "lower", "trim", "coalesce", "num", "str",
+        "sign", "min", "max", "len", "upper", "lower", "trim", "coalesce", "num", "str", "epoch",
     ];
 }
 
@@ -1821,6 +1829,24 @@ fn eval_func(
             Field::Num(n) => Field::Owned(format_num(n)),
             text => text, // already owned text: no second copy
         },
+        Func::Epoch => {
+            // A column, `prev()` or literal is read without copying its text.
+            let value;
+            let text = match &args[0] {
+                ValExpr::Col(c) => cell_str(row, c.pos),
+                ValExpr::Prev(c) => cell_str(ctx.prev_row.unwrap_or(row), c.pos),
+                ValExpr::Str(s) => std::borrow::Cow::Borrowed(s.as_str()),
+                e => {
+                    value = e.eval(row, ctx)?;
+                    value.as_str()
+                }
+            };
+            Field::Num(
+                crate::datetime::parse_epoch(&text).ok_or_else(|| {
+                    Error::Other(format!("epoch() got '{text}', not a date or time"))
+                })?,
+            )
+        }
         Func::Min | Func::Max => {
             let mut acc = num(&args[0])?;
             for a in &args[1..] {

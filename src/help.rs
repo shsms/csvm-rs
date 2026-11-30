@@ -603,7 +603,7 @@ it literally.",
         ],
         detail: "EXPR is a value expression over the row: arithmetic (+ - * / %, parens), \
 string concat with ++, the functions round/floor/ceil/abs/int/sqrt/pow/exp/log/log10/log2/\
-sign/min/max/len/upper/lower/trim/coalesce/num/str, a ternary TEST ? A : B, and constants. \
+sign/min/max/len/upper/lower/trim/coalesce/num/str/epoch, a ternary TEST ? A : B, and constants. \
 prev(col) is col's value in the previous row \
 (the current cell on the first row, so a delta is 0 there) and rownum() is the 1-based row \
 index — both make the run single-threaded and in input order. A bare comparison yields t/f \
@@ -753,7 +753,11 @@ len             (length of text)\n               \
 upper lower trim (text, 1 arg)\n               \
 coalesce        (first non-empty, 1+ args)\n               \
 num str         (casts, 1 arg: num aborts on a non-number and types the\n                                        \
-result numeric; str formats a number as on output and types it text)\n  \
+result numeric; str formats a number as on output and types it text)\n               \
+epoch           (1 arg: a yyyy-mm-dd date, optionally with a time\n                                        \
+that may carry a zone, as seconds since\n                                        \
+1970-01-01 UTC; no zone is UTC;\n                                        \
+other text, even empty, aborts)\n  \
 cross-row:   prev(col)   col in the previous row (current cell on row 1)\n               \
 rownum()    1-based row index\n\n\
 The same value grammar works as a comparison operand in select / ternary tests, \
