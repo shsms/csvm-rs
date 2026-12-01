@@ -337,3 +337,12 @@ fn add_then_select_on_the_new_column() {
         "total\n30\n40\n"
     );
 }
+
+#[test]
+fn an_appended_cell_goes_under_its_header_on_a_ragged_row() {
+    // A short row is padded; on a long row the cell goes before the extras.
+    assert_eq!(
+        run_checked("add z = v", "v,w\n1,a\n2\n3,c,X\n"),
+        "v,w,z\n1,a,1\n2,,2\n3,c,3,X\n"
+    );
+}

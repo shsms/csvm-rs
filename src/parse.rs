@@ -21,7 +21,7 @@ use crate::chart::MAX_CELLS;
 use crate::color::{Ramp, parse_ramp, parse_style};
 use crate::error::Error;
 use crate::plan::{
-    AddStmt, AffixKind, AggFunc, AggSpec, ArithOp, BoolExpr, Cmp, CmpMode, CmpOp, ColRef,
+    AddPos, AddStmt, AffixKind, AggFunc, AggSpec, ArithOp, BoolExpr, Cmp, CmpMode, CmpOp, ColRef,
     ColorRule, ColorScope, ContextStmt, FromStmt, Func, GraphKind, GraphOpts, GraphSpec, GroupStmt,
     JoinStmt, JoinType, OutputFormat, Plan, ProjectStmt, RenameStmt, SortKey, SortMode, SortStmt,
     Sources, Span, Stage, StatsStmt, Stmt, TableOpts, UniqStmt, ValExpr, Written,
@@ -1598,7 +1598,7 @@ impl<'a> Builder<'a> {
         self.items.push(Item::Stmt(Stmt::Add(AddStmt {
             name,
             expr,
-            pos: None,
+            pos: AddPos::Append(0), // resolve sets it
             stateful,
         })));
         Ok(())

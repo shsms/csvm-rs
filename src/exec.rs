@@ -25,9 +25,9 @@ use crate::error::Error;
 use crate::field::{self, Field};
 use crate::pattern;
 use crate::plan::{
-    AggFunc, BoolExpr, CmpMode, CmpOp, ColorRule, ColorScope, ContextStmt, EvalCtx, GraphOpts,
-    GraphSpec, GroupStmt, JoinStmt, OutputFormat, Plan, SortMode, SortStmt, Stage, StatsStmt, Stmt,
-    SuffixStmt, TableOpts, ValExpr, apply_stmts, stmts_keep_cells,
+    AddPos, AggFunc, BoolExpr, CmpMode, CmpOp, ColorRule, ColorScope, ContextStmt, EvalCtx,
+    GraphOpts, GraphSpec, GroupStmt, JoinStmt, OutputFormat, Plan, SortMode, SortStmt, Stage,
+    StatsStmt, Stmt, SuffixStmt, TableOpts, ValExpr, apply_stmts, stmts_keep_cells,
 };
 use crate::progress::{Counted, Progress};
 use crate::sort::{self, LineFormat, Sorter};
@@ -3103,8 +3103,8 @@ fn describe_stmt(stmt: &Stmt) -> String {
         Stmt::Suffix(s) => format!("suffix {:?} except {:?}", s.suffix, s.keys),
         Stmt::Add(a) => {
             let target = match a.pos {
-                Some(i) => format!("{}[{i}]", a.name),
-                None => format!("{} (append)", a.name),
+                AddPos::Replace(i) => format!("{}[{i}]", a.name),
+                AddPos::Append(_) => format!("{} (append)", a.name),
             };
             format!("add {target} = {}", fmt_valexpr(&a.expr))
         }

@@ -604,16 +604,28 @@ fn resolve_cols(names: &mut Vec<String>, header: &[String]) -> Result<Vec<usize>
 }
 
 /// `add NAME EXPR`: append (or, if `NAME` already exists, replace in place) a
-/// column computed per row from `expr`. After resolution `pos` is `Some(i)` to
-/// replace column `i`, or `None` to append; `stateful` flags an `expr` that
-/// reads `prev()`/`rownum()` (which routes the plan to the in-memory ordered
-/// path so row order is well-defined).
+/// column computed per row from `expr`. After resolution `pos` says where the
+/// cell goes; `stateful` flags an `expr` that reads `prev()`/`rownum()` (which
+/// routes the plan to the in-memory ordered path so row order is well-defined).
 #[derive(Clone, Debug)]
 pub struct AddStmt {
     pub name: String,
     pub expr: ValExpr,
-    pub pos: Option<usize>,
+    pub pos: AddPos,
     pub stateful: bool,
+}
+
+/// Where an `add` puts its cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddPos {
+    /// In place of the column at this 0-based position; a shorter row is
+    /// padded with empty cells up to it.
+    Replace(usize),
+    /// As a new column at this 0-based position, the header's width before the
+    /// `add`. The cell goes there whatever the row's length: a short row is
+    /// padded with empty cells, and on a long row it goes before the extra
+    /// cells.
+    Append(usize),
 }
 
 impl AddStmt {
@@ -632,12 +644,12 @@ impl AddStmt {
         // or by position like any other column reference — else a new one.
         match resolve_col_opt(&self.name, header)? {
             Some(i) => {
-                self.pos = Some(i);
+                self.pos = AddPos::Replace(i);
                 self.name = header[i].clone();
                 types[i] = ty;
             }
             None => {
-                self.pos = None;
+                self.pos = AddPos::Append(header.len());
                 header.push(self.name.clone());
                 types.push(ty);
             }
@@ -1907,13 +1919,20 @@ impl Stmt {
                 let value = a.expr.eval(row, ctx)?;
                 match a.pos {
                     // Replace in place; pad with empties if the row is short.
-                    Some(i) => {
+                    AddPos::Replace(i) => {
                         if i >= row.len() {
                             row.resize(i + 1, Field::Str(""));
                         }
                         row[i] = value;
                     }
-                    None => row.push(value),
+                    // Append under the header: after empties on a short row,
+                    // before the extra cells of a long one.
+                    AddPos::Append(i) => {
+                        if row.len() < i {
+                            row.resize(i, Field::Str(""));
+                        }
+                        row.insert(i, value);
+                    }
                 }
                 Ok(true)
             }
