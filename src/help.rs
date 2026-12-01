@@ -608,7 +608,11 @@ prev(col) is col's value in the previous row \
 (the current cell on the first row, so a delta is 0 there) and rownum() is the 1-based row \
 index — both make the run single-threaded and in input order. A bare comparison yields t/f \
 (f on the first row when it reads prev()). \
-Arithmetic on a non-number, or divide/modulo by zero, aborts the run. See `csvm help expr`.",
+Arithmetic on a non-number, or divide/modulo by zero, aborts the run. See `csvm help expr`.\n\n\
+When add appends a new column NAME, prev(NAME) in that add reads what the add wrote on the \
+previous row. On the first row it is empty, which counts as 0 in arithmetic. So \
+`add total = prev(total) + amount` is a running sum. When NAME already exists, prev(NAME) in \
+the add that replaces it is an error: write to a new column instead.",
         examples: &[
             "csvm 'add rate = amount - prev(amount)' data.csv",
             "csvm 'add total = price * qty | add tier = total > 1000 ? \"big\" : \"small\"' data.csv",
@@ -758,14 +762,17 @@ epoch           (1 arg: a yyyy-mm-dd date, optionally with a time\n             
 that may carry a zone, as seconds since\n                                        \
 1970-01-01 UTC; no zone is UTC;\n                                        \
 other text, even empty, aborts)\n  \
-cross-row:   prev(col)   col in the previous row (current cell on row 1)\n               \
+cross-row:   prev(col)   col in the previous row (current cell on row 1);\n                           \
+for a new column in `add NAME = ...`, prev(NAME) is\n                           \
+what that add wrote on the previous row (empty on row 1)\n               \
 rownum()    1-based row index\n\n\
 The same value grammar works as a comparison operand in select / ternary tests, \
 so `select price * qty >= 30`, `abs(x) > 1`, and `(a >= 0) == (b >= 0)` all parse. \
 In add and select, prev() / rownum() make the run single-threaded and in input order; in a \
 color condition they read the output rows and do not change the run. \
 Row 1 has no previous row, so a comparison that reads prev() is false there \
-(`select x == prev(x)` drops row 1), while prev() as a value is the current cell. \
+(`select x == prev(x)` drops row 1), while prev() as a value is the current cell \
+(empty for prev(NAME) in the add that appends NAME). \
 Divide/modulo by zero, or arithmetic on a non-number, aborts the run. \
 If NAME already exists, add replaces it in place; otherwise it is appended (a bare integer \
 NAME is a 1-based position and must be in range, see `csvm help add`).",

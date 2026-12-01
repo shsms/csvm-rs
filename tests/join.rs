@@ -47,6 +47,17 @@ fn inner_join_keeps_matches_and_suffixes_clash() {
 }
 
 #[test]
+fn a_clash_whose_suffixed_names_are_taken_gets_a_number() {
+    let right = temp_csv("id,x\n1,R\n");
+    let out = run(
+        &format!("join {} on id", right.display()),
+        "id,x,x_r,x_r_r\n1,a,b,c\n",
+    )
+    .unwrap();
+    assert_eq!(out, "id,x,x_r,x_r_r,x_r_r2\n1,a,b,c,R\n");
+}
+
+#[test]
 fn left_join_pads_unmatched_right() {
     let p = temp_csv(PRICES);
     let out = run(&format!("join -l {} on sku", p.display()), SALES).unwrap();

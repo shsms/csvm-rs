@@ -339,10 +339,143 @@ fn add_then_select_on_the_new_column() {
 }
 
 #[test]
+fn prev_of_a_new_column_reads_what_the_add_wrote() {
+    let input = "v\n1\n2\n3\n4\n";
+    // Empty, so 0, above the first row.
+    assert_eq!(
+        run_checked("add total = prev(total) + v", input),
+        "v,total\n1,1\n2,3\n3,6\n4,10\n"
+    );
+    // A sum that starts again where a condition is false.
+    assert_eq!(
+        run_checked(
+            "add run = v % 2 == 0 ? prev(run) + v : 0",
+            "v\n2\n4\n5\n6\n8\n"
+        ),
+        "v,run\n2,2\n4,6\n5,0\n6,6\n8,14\n"
+    );
+    // In a comparison, a ternary's test and a function.
+    assert_eq!(
+        run_checked("add f = prev(f) == \"t\" ? \"f\" : \"t\"", input),
+        "v,f\n1,t\n2,f\n3,t\n4,f\n"
+    );
+    assert_eq!(
+        run_checked("add c = prev(c) > 2 ? 0 : prev(c) + v", input),
+        "v,c\n1,1\n2,3\n3,0\n4,4\n"
+    );
+    assert_eq!(
+        run_checked("add s = coalesce(prev(s), 0) + v", input),
+        "v,s\n1,1\n2,3\n3,6\n4,10\n"
+    );
+    // A later statement's prev() reads the column as written.
+    assert_eq!(
+        run_checked(
+            "add total = prev(total) + v | add before = prev(total)",
+            input
+        ),
+        "v,total,before\n1,1,1\n2,3,1\n3,6,3\n4,10,6\n"
+    );
+    // Rows a select drops before it are not counted.
+    assert_eq!(
+        run_checked("select v != 2 | add total = prev(total) + v", input),
+        "v,total\n1,1\n3,4\n4,8\n"
+    );
+    // A plain reference to the new column is still unknown.
+    let err = run("add total = total + v", input, 1).unwrap_err();
+    assert!(err.contains("column not found: total"), "{err}");
+}
+
+#[test]
+fn prev_of_a_new_column_after_a_sort_and_across_chunks() {
+    let input = "v\n3\n1\n2\n";
+    assert_eq!(
+        run_checked("sort v=n | add total = prev(total) + v", input),
+        "v,total\n1,1\n2,3\n3,6\n"
+    );
+    // Between two sorts, on the in-memory path.
+    assert_eq!(
+        run_checked("sort v=n | add total = prev(total) + v | sort v=nr", input),
+        "v,total\n3,6\n2,3\n1,1\n"
+    );
+    // Many times the 64-byte chunk.
+    let input: String = std::iter::once("v\n".to_string())
+        .chain((1..=200).map(|i| format!("{i}\n")))
+        .collect();
+    let out = run_checked("add total = prev(total) + v | tail 1", &input);
+    assert_eq!(out, "v,total\n200,20100\n");
+}
+
+#[test]
+fn prev_of_the_column_an_add_replaces_is_an_error() {
+    for script in [
+        "add v = v - prev(v)",
+        "add v = prev(v)",
+        "add 1 = prev(`1`) + 1",
+    ] {
+        let err = run(script, "v\n1\n3\n", 1).unwrap_err();
+        assert!(
+            err.contains("prev(`v`) is not allowed in the add that replaces `v`"),
+            "{script}: {err}"
+        );
+    }
+    // The hint's scripts run, also for a column named `total`.
+    let input = "total\n1\n3\n";
+    let err = run("add total = prev(total) + total", input, 1).unwrap_err();
+    for hint in [
+        "add `total_delta` = `total` - prev(`total`)",
+        "add `total_run` = prev(`total_run`) + `total`",
+    ] {
+        assert!(err.contains(hint), "{err}");
+        assert!(run(hint, input, 1).is_ok(), "{hint}");
+    }
+    // A suggested name the header already has gets the first free number, and
+    // the suggestion leaves the existing columns as they are.
+    let input = "v,v_delta,v_run,v_delta2\n1,a,b,c\n3,d,e,f\n";
+    let err = run("add v = prev(v)", input, 1).unwrap_err();
+    for (hint, out) in [
+        (
+            "add `v_delta3` = `v` - prev(`v`)",
+            "v,v_delta,v_run,v_delta2,v_delta3\n1,a,b,c,0\n3,d,e,f,2\n",
+        ),
+        (
+            "add `v_run2` = prev(`v_run2`) + `v`",
+            "v,v_delta,v_run,v_delta2,v_run2\n1,a,b,c,1\n3,d,e,f,4\n",
+        ),
+    ] {
+        assert!(err.contains(hint), "{err}");
+        assert_eq!(run_checked(hint, input), out);
+    }
+    // prev() of another column is fine.
+    assert_eq!(
+        run_checked("add v = prev(w) + v", "v,w\n1,10\n2,20\n"),
+        "v,w\n11,10\n12,20\n"
+    );
+}
+
+#[test]
 fn an_appended_cell_goes_under_its_header_on_a_ragged_row() {
     // A short row is padded; on a long row the cell goes before the extras.
     assert_eq!(
         run_checked("add z = v", "v,w\n1,a\n2\n3,c,X\n"),
         "v,w,z\n1,a,1\n2,,2\n3,c,3,X\n"
     );
+    assert_eq!(
+        run_checked("add total = prev(total) + v", "v,w\n1,0\n2\n3,0\n4\n"),
+        "v,w,total\n1,0,1\n2,,3\n3,0,6\n4,,10\n"
+    );
+    assert_eq!(
+        run_checked("add total = prev(total) + v", "v\n1,9\n2\n3,7\n4\n"),
+        "v,total\n1,1,9\n2,3\n3,6,7\n4,10\n"
+    );
+    // prev() of another column is not moved by the append.
+    assert_eq!(
+        run_checked("add d = prev(c)", "a,v,c\n1,1,x\n2,2\n3,3,y\n4,4\n"),
+        "a,v,c,d\n1,1,x,x\n2,2,,x\n3,3,y,\n4,4,,y\n"
+    );
+}
+
+#[test]
+fn an_expression_error_is_reported_before_an_out_of_range_target() {
+    let err = run("add 5 = nosuch", "v\n1\n", 1).unwrap_err();
+    assert!(err.contains("column not found: nosuch"), "{err}");
 }

@@ -307,7 +307,16 @@ cols a,b,c | select amount > 1000 && flag == 't' | sort amount=nr id
   `?:` ternary
   (reusing `BoolExpr` for the test), constants, and `prev(col)`/`rownum()`. It reuses the `select` tokenizer
   (`lex_expr`, extended with arithmetic operators + context-sensitive sign) and a
-  sibling recursive-descent parser (`ExprParser::parse_value`). `eval` takes an
+  sibling recursive-descent parser (`ExprParser::parse_value`). When
+  `add NAME = …` appends `NAME`, `prev(NAME)` reads what the statement wrote on
+  the row before (a running sum: `add total = prev(total) + amount`):
+  `AddStmt::resolve` passes the new name down, `ValExpr::resolve` puts its
+  `prev()` at the position the column takes (a plain reference to it is still
+  unknown), and after the statement runs, `Stateful::apply` saves the cells its
+  `prev()` reads. The appended cell is empty while the expression runs, so
+  `prev(NAME)` is empty on the first row. When `NAME` already exists,
+  `prev(NAME)` in its own `add` is a resolve error that points at a new
+  column instead. `eval` takes an
   `EvalCtx { prev_row, rownum }` and returns an owned `Field`. A pure `add` is
   per-row and **shardable** (rides every path); an `add` reading `prev`/`rownum`
   is `is_stateful()` and runs its rows in order, so its output is

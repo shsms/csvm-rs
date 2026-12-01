@@ -634,16 +634,39 @@ impl AddStmt {
         header: &mut Vec<String>,
         types: &mut Vec<Option<ColType>>,
     ) -> Result<(), Error> {
-        // Resolve the expression against the *current* header first, so a
-        // replacing `add price = price * 1.1` sees the old `price`, and an
-        // appending `add total = amount * qty` can't reference itself.
-        self.expr.resolve(header, types)?;
+        // The column to replace in place — named, or given by position like any
+        // other column reference — else `None` for a new one. An error here is
+        // reported after the expression's own.
+        let replaced = resolve_col_opt(&self.name, header);
+        // Resolve the expression against the *current* header, so a replacing
+        // `add price = price * 1.1` sees the old `price`, and an appending
+        // `add total = amount * qty` can't reference itself, except through
+        // `prev(total)`, the cell this statement wrote on the row before.
+        let appended = matches!(replaced, Ok(None)).then_some(self.name.as_str());
+        if appended.is_some() {
+            // Unknown until the expression is typed below; a `prev()` of the
+            // new column reads this slot.
+            types.push(None);
+        }
+        self.expr.resolve(header, types, appended)?;
         // The new column carries the expression's static type.
         let ty = self.expr.static_type(&|c| types[c.pos]);
-        // The target names an existing column to replace in place — by name,
-        // or by position like any other column reference — else a new one.
-        match resolve_col_opt(&self.name, header)? {
+        match replaced? {
             Some(i) => {
+                let mut read = Vec::new();
+                self.expr.prev_positions(&mut read);
+                if read.contains(&i) {
+                    let name = &header[i];
+                    let delta = free_name(format!("{name}_delta"), header);
+                    let run = free_name(format!("{name}_run"), header);
+                    return Err(Error::Compile(format!(
+                        "prev(`{name}`) is not allowed in the add that replaces `{name}`, as it \
+                         would read what that add wrote, not the column's input; write to a new \
+                         column instead, for example add `{delta}` = `{name}` - prev(`{name}`) for \
+                         a step delta, or add `{run}` = prev(`{run}`) + `{name}` for a running \
+                         value"
+                    )));
+                }
                 self.pos = AddPos::Replace(i);
                 self.name = header[i].clone();
                 types[i] = ty;
@@ -651,11 +674,23 @@ impl AddStmt {
             None => {
                 self.pos = AddPos::Append(header.len());
                 header.push(self.name.clone());
-                types.push(ty);
+                *types.last_mut().expect("pushed above") = ty;
             }
         }
         Ok(())
     }
+}
+
+/// `base`, or else `base` with the first number from 2 after it that makes a
+/// name `header` does not have.
+fn free_name(base: String, header: &[String]) -> String {
+    if !header.contains(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| !header.contains(name))
+        .expect("a header has fewer names than numbers")
 }
 
 /// Which rows a `join` keeps when a side has no match.
@@ -812,14 +847,7 @@ fn disambiguate(name: &str, taken: &[String]) -> String {
     if !taken.iter().any(|t| t == name) {
         return name.to_owned();
     }
-    let base = format!("{name}_r");
-    if !taken.iter().any(|t| t == &base) {
-        return base;
-    }
-    (2..)
-        .map(|n| format!("{name}_r{n}"))
-        .find(|c| !taken.iter().any(|t| t == c))
-        .unwrap()
+    free_name(format!("{name}_r"), taken)
 }
 
 /// A row-by-row statement.
@@ -937,7 +965,7 @@ impl ColorRule {
     fn resolve(&mut self, header: &[String], types: &[Option<ColType>]) -> Result<(), Error> {
         match self {
             ColorRule::Predicate { scope, expr, .. } => {
-                expr.resolve(header, types)?;
+                expr.resolve(header, types, None)?;
                 if let ColorScope::Cell(c) = scope {
                     c.resolve(header)?;
                 }
@@ -1427,20 +1455,27 @@ impl BoolExpr {
         }
     }
 
-    /// Resolve column names to positions and decide each comparison's mode
-    /// from the operands and `types` (the columns' known types by position);
-    /// the parser leaves every compare `Auto`, so this is the one decision.
-    fn resolve(&mut self, header: &[String], types: &[Option<ColType>]) -> Result<(), Error> {
+    /// Resolve column names to positions and decide each comparison's mode from
+    /// the operands and `types` (the columns' known types by position); the
+    /// parser leaves every compare `Auto`, so this is the one decision.
+    /// `appended` is the column an `add` appends, which only a `prev()` may
+    /// name (see [`ValExpr::resolve`]).
+    fn resolve(
+        &mut self,
+        header: &[String],
+        types: &[Option<ColType>],
+        appended: Option<&str>,
+    ) -> Result<(), Error> {
         match self {
             BoolExpr::And(es) | BoolExpr::Or(es) => {
                 for e in es {
-                    e.resolve(header, types)?;
+                    e.resolve(header, types, appended)?;
                 }
             }
-            BoolExpr::Not(e) => e.resolve(header, types)?,
+            BoolExpr::Not(e) => e.resolve(header, types, appended)?,
             BoolExpr::Cmp(c) | BoolExpr::CmpPrev(c) => {
-                c.lhs.resolve(header, types)?;
-                c.rhs.resolve(header, types)?;
+                c.lhs.resolve(header, types, appended)?;
+                c.rhs.resolve(header, types, appended)?;
                 c.retype(&|r| types[r.pos])?;
             }
             BoolExpr::Match { col, .. } => col.resolve(header)?,
@@ -1698,8 +1733,17 @@ impl ValExpr {
         }
     }
 
-    fn resolve(&mut self, header: &[String], types: &[Option<ColType>]) -> Result<(), Error> {
+    /// Resolve column names to positions. `appended` is the column an `add`
+    /// appends: a `prev()` of it reads the position it takes, just past
+    /// `header`, while a plain reference to it is an unknown column.
+    fn resolve(
+        &mut self,
+        header: &[String],
+        types: &[Option<ColType>],
+        appended: Option<&str>,
+    ) -> Result<(), Error> {
         match self {
+            ValExpr::Prev(c) if appended == Some(&*c.name) => c.pos = header.len(),
             ValExpr::Col(c) | ValExpr::Prev(c) => c.resolve(header)?,
             ValExpr::Num(_) | ValExpr::Str(_) | ValExpr::Rownum => {}
             // The word is the number unless a column is named so, which
@@ -1713,23 +1757,23 @@ impl ValExpr {
                 }
                 *self = ValExpr::Num(*n);
             }
-            ValExpr::Neg(e, _) => e.resolve(header, types)?,
+            ValExpr::Neg(e, _) => e.resolve(header, types, appended)?,
             ValExpr::Arith { lhs, rhs, .. } => {
-                lhs.resolve(header, types)?;
-                rhs.resolve(header, types)?;
+                lhs.resolve(header, types, appended)?;
+                rhs.resolve(header, types, appended)?;
             }
             ValExpr::Concat(parts, _) | ValExpr::Func(_, parts, _) => {
                 for p in parts {
-                    p.resolve(header, types)?;
+                    p.resolve(header, types, appended)?;
                 }
             }
-            ValExpr::Bool(b, _) => b.resolve(header, types)?,
+            ValExpr::Bool(b, _) => b.resolve(header, types, appended)?,
             ValExpr::Cond {
                 test, then_, else_, ..
             } => {
-                test.resolve(header, types)?;
-                then_.resolve(header, types)?;
-                else_.resolve(header, types)?;
+                test.resolve(header, types, appended)?;
+                then_.resolve(header, types, appended)?;
+                else_.resolve(header, types, appended)?;
             }
         }
         Ok(())
@@ -1916,22 +1960,30 @@ impl Stmt {
             }
             Stmt::Select(expr) => expr.eval(row, ctx),
             Stmt::Add(a) => {
-                let value = a.expr.eval(row, ctx)?;
                 match a.pos {
                     // Replace in place; pad with empties if the row is short.
                     AddPos::Replace(i) => {
+                        let value = a.expr.eval(row, ctx)?;
                         if i >= row.len() {
                             row.resize(i + 1, Field::Str(""));
                         }
                         row[i] = value;
                     }
                     // Append under the header: after empties on a short row,
-                    // before the extra cells of a long one.
+                    // before the extra cells of a long one. The cell is not
+                    // there, or empty, while the expression runs, so a `prev()`
+                    // of it reads empty on the first row.
                     AddPos::Append(i) => {
-                        if row.len() < i {
-                            row.resize(i, Field::Str(""));
+                        if row.len() == i {
+                            let value = a.expr.eval(row, ctx)?;
+                            row.push(value);
+                        } else {
+                            if row.len() < i {
+                                row.resize(i, Field::Str(""));
+                            }
+                            row.insert(i, Field::Str(""));
+                            row[i] = a.expr.eval(row, ctx)?;
                         }
-                        row.insert(i, value);
                     }
                 }
                 Ok(true)
@@ -1954,7 +2006,7 @@ impl Stmt {
                 p.resolve(header)?;
                 *types = p.positions.iter().map(|&i| types[i]).collect();
             }
-            Stmt::Select(expr) => expr.resolve(header, types)?,
+            Stmt::Select(expr) => expr.resolve(header, types, None)?,
             Stmt::Rename(r) => {
                 for (from, to) in &r.pairs {
                     let pos = resolve_col(from, header)?;

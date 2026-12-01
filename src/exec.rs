@@ -362,7 +362,7 @@ struct Stateful {
     /// the positions of the columns its `prev()` reads (none for a statement
     /// that reads only `rownum()`).
     prev_positions: Vec<Option<Vec<usize>>>,
-    /// The row before the current one as the statement at each index saw it
+    /// The row before the current one as the statement at each index left it
     /// (see [`Stateful::apply`]). Only the cells its `prev()` reads are kept up
     /// to date.
     prev_rows: Vec<Option<OwnedRow>>,
@@ -384,13 +384,15 @@ impl Stateful {
         }
     }
 
-    /// Apply `stmts` to the next row. `prev(C)` resolves C's position
-    /// against the header *as that statement sees it* — after any earlier
-    /// `cols`/`rename`/`add` in the same stage, but before any later one. So
-    /// the previous row is kept as each stateful statement saw it. `prev`
-    /// thus tracks the previous row that reached that statement
-    /// (independent of a later `select`), and `rownum` counts every
-    /// entering row, 1-based.
+    /// Apply `stmts` to the next row. `prev(C)` resolves C's position against
+    /// the header *as that statement sees it* — after any earlier
+    /// `cols`/`rename`/`add` in the same stage, but before any later one, or,
+    /// for the column an `add` appends, the position the column takes. So the
+    /// previous row is kept as each stateful statement left it: the same as it
+    /// saw it, except for the cell an `add` wrote, which its own `prev()` then
+    /// reads. `prev` thus tracks the previous row that reached that statement
+    /// (independent of a later `select`), and `rownum` counts every entering
+    /// row, 1-based.
     fn apply<'a>(
         &mut self,
         stmts: &[Stmt],
@@ -400,13 +402,13 @@ impl Stateful {
         self.rownum += 1;
         for (k, stmt) in stmts.iter().enumerate() {
             let survived = if let Some(positions) = &self.prev_positions[k] {
-                save_cells(&mut self.saved, row, positions);
                 let ctx = EvalCtx {
                     prev_row: self.prev_rows[k].as_deref(),
                     rownum: self.rownum,
                     errors_dropped: false,
                 };
                 let survived = stmt.apply(row, scratch, &ctx)?;
+                save_cells(&mut self.saved, row, positions);
                 std::mem::swap(
                     self.prev_rows[k].get_or_insert_with(Vec::new),
                     &mut self.saved,

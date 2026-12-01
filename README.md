@@ -339,6 +339,13 @@ A few things worth knowing up front:
   the first row, where a comparison that reads `prev()` is false). An `add`
   using `prev()`/`rownum()` runs ordered and single-threaded, so its output is
   identical at any `-n`; a pure `add` shards.
+
+  When an `add` makes a new column, `prev()` of that column in the same `add`
+  reads what the `add` wrote on the row before. On the first row it is empty,
+  which counts as 0 in arithmetic. So `add total = prev(total) + amount` is a
+  running sum. `add net = idle == "t" ? prev(net) + change : 0` is 0 on each
+  row where `idle` is not `t`, and sums again from the next row. In an `add`
+  that replaces a column, `prev()` of that column is an error.
 - **File patterns.** A `join` or `from` file may be a pattern: `*` and `?`
   in its name, `{a,b}` and `{x..y}` (or a mix like `{1..3,7}`)
   anywhere. Each matched file is joined in, its non-key columns suffixed
